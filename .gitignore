@@ -1,0 +1,15 @@
+# Secrets: never commit
+.dev.vars
+.env
+*.env
+*.key
+
+# Cloudflare / Node
+node_modules/
+.wrangler/
+
+# Licensed raw data must never be published (Freddie Mac SFLLD terms)
+*.zip
+*.txt
+*.parquet
+freddie_raw/
