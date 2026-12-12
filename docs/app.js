@@ -324,15 +324,16 @@ function renderPolicy() {
 
 // compact context for the AI: computed results only, no raw rows
 function aiContext(res, extra) {
+  const r2 = (x) => Math.round(x * 100) / 100, a = res.allowance;   // no floating-point tails in the AI's text
   return {
     computed_at: new Date().toISOString(),
     live_yield: res.yield.error ? { unavailable: res.yield.error } : { value_pct: res.yield.value, date: res.yield.date, source: "U.S. Treasury" },
     thresholds: { ...res.thresholds, source: "Freddie Mac SFLLD stored summary" },
-    allowance: res.allowance,
+    allowance: { ...a, allowance_musd: r2(a.allowance_musd), demand_musd: r2(a.demand_musd), unallocated_musd: r2(a.unallocated_musd) },
     states: res.rows.map((r) => ({ state: r.state, current: r.current, recommended: r.recommended, action: r.action,
       flags: r.flags, notes: r.notes, hist_rate_pct: r.hist_rate, base_tier: r.base, stressed_dti: r.stressed_dti && +r.stressed_dti.toFixed(1),
       yield_used: r.yield_used, yield_label: r.yield_label, reversing_10y_yield: r.yield_matters === false ? "none: 85% rests on default history, not on the live yield" : r.flip_yield && +r.flip_yield.toFixed(2),
-      granted_musd: r.granted, working: r.steps })),
+      granted_musd: r2(r.granted || 0), working: r.steps })),
     ...extra,
   };
 }
