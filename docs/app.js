@@ -198,41 +198,112 @@ function evaluate(sheet, y) {
   };
 }
 
-// ---------------------------------------------------------------- rendering
+// ---------------------------------------------------------------- rendering (display only; no policy logic here)
+let VIEW = "cards";
+const usd = (x, d = 0) => `$${Number(x).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}M`;
+const niceDate = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const tierClass = (t) => (TIERS.includes(t) ? `t${t}` : "tna");
+
 function renderSources(sheet, y) {
   const m = SUMMARY.meta;
   $("sources").innerHTML = `
-    <li><b>Sheet</b>: ${sheet.live ? `Google Sheet "LTV limits - states" (live CSV), read ${new Date(sheet.fetched_at).toLocaleString()}`
-      : `<span class="warn">TEMPORARY demo copy (sheet_demo.csv), not yet the live Google Sheet</span>, read ${new Date(sheet.fetched_at).toLocaleString()}`}. Values are fictional.</li>
-    <li><b>Live</b>: ${y.error ? `<span class="warn">10-year Treasury yield unavailable (${esc(y.error)})</span>`
-      : `10-year Treasury par yield <b>${fmt(y.value)}%</b> for ${y.date}, read ${new Date(y.fetched_at).toLocaleString()} (<a href="${esc(y.source_url)}" target="_blank" rel="noopener">U.S. Treasury</a>)`}.</li>
-    <li><b>Big data</b>: stored summary of Freddie Mac Single-Family Loan-Level Dataset sample files, ${m.population_loans.toLocaleString()} purchase loans, vintages ${m.vintages}, performance to ${m.performance_cutoff}, generated ${m.generated.slice(0, 10)}.</li>`;
+    <li><h3>The lender's Sheet</h3><p>${sheet.live ? `Google Sheet "LTV limits - states" (live CSV): current limits, planned volumes and notes. Values are fictional.`
+      : `<span class="warn">TEMPORARY demo copy (sheet_demo.csv), not yet the live Google Sheet.</span> Values are fictional.`}</p>
+      <small>Read ${new Date(sheet.fetched_at).toLocaleString()}</small></li>
+    <li><h3>Today's interest rate</h3><p>${y.error ? `<span class="warn">10-year Treasury yield unavailable (${esc(y.error)})</span>`
+      : `10-year Treasury par yield <b>${fmt(y.value)}%</b> for ${niceDate(y.date)}, from the <a href="${esc(y.source_url)}" target="_blank" rel="noopener">U.S. Treasury</a>.`}</p>
+      <small>${y.error ? "" : `Read ${new Date(y.fetched_at).toLocaleString()}`}</small></li>
+    <li><h3>25 years of loan history</h3><p>Stored summary of <b>${m.population_loans.toLocaleString("en-US")}</b> purchase loans from Freddie Mac's Single-Family Loan-Level Dataset sample files, vintages ${m.vintages}.</p>
+      <small>Performance to ${m.performance_cutoff}. Summary generated ${m.generated.slice(0, 10)}</small></li>`;
+}
+
+function renderStrip(res) {
+  const y = res.yield, a = res.allowance, spread = res.thresholds.spread, m = SUMMARY.meta;
+  const stat = (lab, num, sub) => `<div class="stat"><div class="lab">${lab}</div><div class="num">${num}</div><div class="sub">${sub}</div></div>`;
+  $("strip").innerHTML =
+    stat(`<span class="live ${y.error ? "off" : ""}"></span>10-year Treasury yield`, y.error ? "n/a" : `${fmt(y.value)}%`, y.error ? "Live source unavailable" : `Live, for ${niceDate(y.date)}`) +
+    stat("Estimated mortgage rate", y.error ? "n/a" : `${fmt(y.value + spread)}%`, `Yield plus ${fmt(spread, 3)} points`) +
+    stat("Loans analysed", m.population_loans.toLocaleString("en-US"), `Freddie Mac, ${m.vintages.replace("-", " to ")}`) +
+    stat("High-LTV allowance", usd(a.allowance_musd, 1), `${a.rehearsal ? `<span class="warn">REHEARSAL ${fmt(a.pct, 1)}%</span>` : `${fmt(a.pct, 1)}%`} of ${usd(a.total_planned_musd)} planned`);
+}
+
+const workingHTML = (r) => `<ol>${r.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>`;
+
+function cardHTML(r, th) {
+  const pos = (v, lo, hi) => Math.max(0, Math.min(100, (100 * (v - lo)) / (hi - lo)));
+  const top = Math.max(5, r.hist_rate || 0), verb = r.action.split(" ")[0];
+  const plain = r.notes && !["freeze", "review"].includes(r.notes.toLowerCase());
+  const flagText = (f) => (f === "FREEZE" ? "FREEZE: held at the current limit" : f);
+  const flags = r.flags.map((f) => `<div class="flag">${esc(flagText(f))}</div>`).join("") + (plain ? `<div class="flag plain">Note: ${esc(r.notes)}</div>` : "");
+  const act = !r.recommended ? esc(r.action) : r.recommended === r.current ? `<b>${esc(r.yield_used === undefined ? "Hold, no live data" : "Hold")}</b><br>no change` : `<b>${esc(verb)}</b><br>from ${r.current}%`;
+  const meter = (label, value, fill, ticks, note) => `<div class="meter"><div class="row"><span>${label}</span><b>${value}</b></div>
+      <div class="track"><span class="fill" style="width:${fill}%"></span>${ticks.map((t) => `<span class="tick" style="left:${t}%"></span>`).join("")}</div><small>${note}</small></div>`;
+  return `<article class="card ${tierClass(r.recommended)}">
+    <div class="top"><h3>${esc(r.state_name || r.state)}</h3><span class="pill">${esc(TIER_NAME[r.recommended] || "Not covered")}</span></div>
+    <div class="rec"><div class="num">${r.recommended ? `${r.recommended}%` : "n/a"}</div><div class="act">${act}</div></div>
+    <div class="ladder" aria-hidden="true">${TIERS.map((t) => `<div class="${t === r.recommended ? "on" : ""} ${t === r.current ? "now" : ""}"><i></i>${t}%${t === r.current ? " now" : ""}</div>`).join("")}</div>
+    ${r.hist_rate === undefined ? "" : meter("High-LTV default rate", `${fmt(r.hist_rate)}%`, pos(r.hist_rate, 0, top), [pos(th.p50, 0, top), pos(th.p75, 0, top)], `Marks: P50 ${fmt(th.p50)}%, P75 ${fmt(th.p75)}%`)}
+    ${r.stressed_dti === undefined ? "" : meter("Stressed debt-to-income", fmt(r.stressed_dti, 1), pos(r.stressed_dti, 0, 60), [pos(th.dti_threshold, 0, 60)], `Mark: tightens at ${th.dti_threshold}`)}
+    ${r.recommended === 95 ? `<div class="grant">Allowance: ${usd(r.granted, 1)} of ${usd(r.requested)} requested</div>` : ""}
+    ${flags ? `<div class="flags">${flags}</div>` : ""}
+    <div class="foot"><details class="work" data-st="${esc(r.state)}"><summary>Show the working</summary>${workingHTML(r)}</details><button type="button" class="link" data-why="${esc(r.state)}" aria-label="Ask why ${esc(r.state_name)} is at this level">Ask why</button></div>
+  </article>`;
 }
 
 function renderTable(res) {
+  const open = new Set([...document.querySelectorAll("#results details[open]")].map((d) => d.dataset.st));
+  const a = res.allowance, th = res.thresholds, count = (w) => res.rows.filter((r) => r.action.startsWith(w)).length;
+  const parts = [["Lower", "lower"], ["Raise", "raise"], ["Hold", "hold"]].map(([k, l]) => [count(k), l]).filter(([c]) => c).map(([c, l]) => `${l} ${c}`);
+  const what = a.rehearsal || res.rows.some((r) => r.yield_label === "REHEARSAL") ? "Rehearsal, not live" : "Today";
+  $("headline").textContent = parts.length ? `${what}: ${parts.join(", ")}` : "Recommended limits by state";
   const body = res.rows.map((r) => `
-    <tr class="${r.flags.length ? "flag" : ""}">
-      <td><b>${r.state}</b> ${esc(r.state_name)}</td>
-      <td>${r.current}%</td>
-      <td>${fmt(r.hist_rate)}%</td>
-      <td>${r.base ?? "n/a"}%</td>
-      <td>${fmt(r.stressed_dti, 1)}<br><small>${esc(r.yield_label || "")}</small></td>
-      <td><b>${r.recommended ?? "n/a"}%</b><br><small>${esc(r.action)}</small></td>
-      <td>${r.recommended === 95 ? `$${fmt(r.granted, 1)}M of $${fmt(r.requested, 0)}M` : "not eligible"}</td>
-      <td>${esc(r.notes)}${r.flags.length ? `<br><small class="warn">${r.flags.map(esc).join("; ")}</small>` : ""}</td>
-    </tr>
-    <tr class="working"><td colspan="8"><details><summary>Working for ${r.state}</summary><ol>${r.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol></details></td></tr>`).join("");
-  const a = res.allowance;
+    <tr><td><b>${esc(r.state)}</b> ${esc(r.state_name)}</td><td>${r.current}%</td><td>${r.hist_rate === undefined ? "n/a" : `${fmt(r.hist_rate)}%`}</td><td>${r.base ? `${r.base}%` : "n/a"}</td>
+      <td>${fmt(r.stressed_dti, 1)}<br><small>${esc(r.yield_label || "")}</small></td><td><b>${r.recommended ? `${r.recommended}%` : "n/a"}</b><br><small>${esc(r.action)}</small></td>
+      <td>${r.recommended === 95 ? `${usd(r.granted, 1)} of ${usd(r.requested)}` : "Not eligible"}</td><td>${esc(r.notes)}${r.flags.length ? `<br><small class="warn">${r.flags.map(esc).join("; ")}</small>` : ""}</td></tr>`).join("");
+  const grants = a.order.map((st) => res.rows.find((r) => r.state === st)).filter((r) => r.granted > 0);
   $("results").innerHTML = `
-    <table><thead><tr><th>State</th><th>Current max LTV</th><th>High-LTV default rate (history)</th><th>Base tier</th>
-    <th>Stressed DTI today</th><th>Recommended</th><th>High-LTV allowance</th><th>Notes</th></tr></thead><tbody>${body}</tbody></table>
-    <p class="allow"><b>Limited resource (rule 5):</b> allowance ${fmt(a.pct, 1)}%${a.rehearsal ? " <span class='warn'>(REHEARSAL value)</span>" : ""}
-      of total planned volume $${fmt(a.total_planned_musd, 0)}M = <b>$${fmt(a.allowance_musd, 1)}M</b>.
-      Requests from states at 95%: $${fmt(a.demand_musd, 0)}M${a.demand_musd > a.allowance_musd ? " (demand exceeds the allowance)" : ""}.
-      Order: ${a.order.length ? a.order.join(" → ") : "no state at 95%"} (lowest default rate first; tie-break larger volume, then A-Z).
-      Unallocated: $${fmt(a.unallocated_musd, 1)}M.</p>
-    <p class="thr">Thresholds from the big data: P50 ${fmt(res.thresholds.p50)}%, P75 ${fmt(res.thresholds.p75)}%,
-      DTI threshold ${res.thresholds.dti_threshold}, mortgage-to-Treasury spread ${fmt(res.thresholds.spread, 3)} pp.</p>`;
+    <div class="cards" id="cards">${res.rows.map((r) => cardHTML(r, th)).join("")}</div>
+    <div class="tablebox" id="table"><table><thead><tr><th>State</th><th>Current limit</th><th>High-LTV default rate</th><th>Base tier</th><th>Stressed DTI</th><th>Recommended</th><th>Allowance</th><th>Notes</th></tr></thead><tbody>${body}</tbody></table></div>
+    <div class="allow">
+      <div><h3>${usd(a.allowance_musd, 1)} to share</h3><p>Rule 5: loans above 90% LTV are capped at ${fmt(a.pct, 1)}%${a.rehearsal ? " <span class='warn'>(REHEARSAL value)</span>" : ""} of ${usd(a.total_planned_musd)} planned volume.</p></div>
+      <div><div class="bar" role="img" aria-label="${grants.map((r) => `${esc(r.state)} ${usd(r.granted, 1)}`).join(", ") || "Nothing allocated"}">${grants.map((r) => `<span style="width:${(100 * r.granted) / a.allowance_musd}%">${esc(r.state)} ${usd(r.granted, 1)}</span>`).join("")}</div>
+        <p>${a.order.length
+          ? `Requests from states at 95%: ${usd(a.demand_musd)}${a.demand_musd > a.allowance_musd ? ", more than the allowance" : ""}. Shared in order: ${a.order.map(esc).join(", then ")} (lowest default rate first; tie-break larger volume, then A-Z). Unallocated: ${usd(a.unallocated_musd, 1)}.`
+          : `Only states recommended at 95% can use it. None are today, so all ${usd(a.unallocated_musd, 1)} stays unallocated.`}</p></div>
+    </div>`;
+  document.querySelectorAll("#results details.work").forEach((d) => { if (open.has(d.dataset.st)) d.open = true; });
+  document.querySelectorAll("[data-why]").forEach((b) => b.addEventListener("click", () => { $("stateSel").value = b.dataset.why; onAsk("why"); }));
+  $("thr").textContent = `Thresholds from the big data: P50 ${fmt(th.p50)}%, P75 ${fmt(th.p75)}%, DTI threshold ${th.dti_threshold}, mortgage-to-Treasury spread ${fmt(th.spread, 3)} points.`;
+  renderStrip(res);
+  setView(VIEW);
+}
+
+function setView(v) {
+  VIEW = v;
+  const t = v === "table";
+  if ($("cards")) { $("cards").hidden = t; $("table").hidden = !t; }
+  $("vCards").setAttribute("aria-pressed", String(!t));
+  $("vTable").setAttribute("aria-pressed", String(t));
+}
+
+// The model's plain text -> safe HTML (escaped first; only bold and bullet lines become tags).
+function answerHTML(text) {
+  let out = "", list = false;
+  for (const raw of esc(text).split("\n")) {
+    const line = raw.trim().replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+    if (!line) continue;
+    const li = /^[-•*]\s+/.test(line);
+    if (li !== list) { out += li ? "<ul>" : "</ul>"; list = li; }
+    out += li ? `<li>${line.replace(/^[-•*]\s+/, "")}</li>` : `<p>${line.replace(/^#+\s*/, "")}</p>`;
+  }
+  return out + (list ? "</ul>" : "");
+}
+
+function renderPolicy() {
+  $("policyText").innerHTML = POLICY.split("\n").slice(1).map((l) => {
+    const m = l.match(/^(\d)\. ([^:]+): (.*)$/);
+    return m ? `<details${m[1] === "1" ? " open" : ""}><summary>${m[1]}. ${esc(m[2])}</summary><p>${esc(m[3][0].toUpperCase() + m[3].slice(1))}</p></details>` : `<p>${esc(l)}</p>`;
+  }).join("");
 }
 
 // compact context for the AI: computed results only, no raw rows
@@ -260,7 +331,7 @@ function insightContext(kind) {
 }
 
 async function ask(question, extra = {}) {
-  $("answer").innerHTML = "<p>Thinking…</p>";
+  $("answer").innerHTML = `<p class="q">${esc(question)}</p><div class="sk"></div><div class="sk" style="width:88%"></div><div class="sk" style="width:94%"></div><div class="sk" style="width:60%"></div>`;
   try {
     const r = await fetch(CONFIG.WORKER + "/api/explain", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -268,11 +339,10 @@ async function ask(question, extra = {}) {
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
-    const html = esc(d.answer).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
-    $("answer").innerHTML = `<p class="q">Q: ${esc(question)}</p><div class="a">${html}</div>
-      <p class="meta">Answered by ${esc(d.model)} at ${new Date(d.answered_at).toLocaleString()} from the computed results above.</p>`;
+    $("answer").innerHTML = `<p class="q">${esc(question)}</p><div class="a">${answerHTML(d.answer)}</div>
+      <p class="meta">Answered by ${esc(d.model)} at ${new Date(d.answered_at).toLocaleString()} from the computed results on this page.</p>`;
   } catch (e) {
-    $("answer").innerHTML = `<p class="warn">The AI explanation is unavailable (${esc(e.message || e)}). The table above is computed by the page and still applies.</p>`;
+    $("answer").innerHTML = `<p class="warn">The AI explanation is unavailable (${esc(e.message || e)}). The recommendations above are computed by the page and still apply.</p>`;
   }
 }
 
@@ -292,7 +362,21 @@ async function run() {
   }
 }
 
+let BUSY = false;   // one question at a time
+const askButtons = () => document.querySelectorAll("[data-ask], [data-why], #askForm button");
+
 async function onAsk(kind) {
+  if (BUSY) return;
+  BUSY = true;
+  askButtons().forEach((b) => (b.disabled = true));
+  $("answer").innerHTML = `<div class="sk"></div><div class="sk" style="width:80%"></div>`;
+  $("ask").scrollIntoView({ block: "start" });
+  try { await answerFor(kind); }
+  catch (e) { $("answer").innerHTML = `<p class="warn">Could not load the data: ${esc(e.message || e)}</p>`; }
+  finally { BUSY = false; askButtons().forEach((b) => (b.disabled = false)); }
+}
+
+async function answerFor(kind) {
   await run();
   const st = $("stateSel").value;
   const qs = {
@@ -311,8 +395,11 @@ async function init() {
   const sel = $("stateSel");
   ["CA", "TX", "FL", "NY", "IL", "AZ", "OH", "NV"].forEach((s) => sel.add(new Option(s, s)));
   document.querySelectorAll("[data-ask]").forEach((b) => b.addEventListener("click", () => onAsk(b.dataset.ask)));
-  $("refresh").addEventListener("click", run);
-  $("policyText").textContent = POLICY;
+  $("askForm").addEventListener("submit", (e) => { e.preventDefault(); if ($("freeQ").value.trim()) onAsk("free"); else $("freeQ").focus(); });
+  $("refresh").addEventListener("click", () => run().catch(() => {}));
+  $("vCards").addEventListener("click", () => setView("cards"));
+  $("vTable").addEventListener("click", () => setView("table"));
+  renderPolicy();
   await run();
 }
 init();

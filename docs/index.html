@@ -4,88 +4,85 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rate-Aware Regional LTV Limits</title>
-<style>
-  :root { --ink:#1d2330; --muted:#5b6473; --line:#d9dde4; --bg:#f6f7f9; --accent:#1f5fa8; --warn:#a4421b; --flag:#fff6e5; }
-  * { box-sizing: border-box; }
-  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
-  header, main, footer { max-width:1120px; margin:0 auto; padding:16px 20px; }
-  header h1 { margin:8px 0 4px; font-size:24px; }
-  header p { margin:0; color:var(--muted); }
-  .decision { background:#fff; border-left:4px solid var(--accent); padding:12px 16px; margin:14px 0; }
-  section { background:#fff; border:1px solid var(--line); border-radius:8px; padding:14px 18px; margin:14px 0; }
-  h2 { font-size:17px; margin:0 0 10px; }
-  ul#sources { margin:0; padding-left:18px; } ul#sources li { margin:3px 0; }
-  table { width:100%; border-collapse:collapse; font-size:14px; }
-  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { font-size:12.5px; color:var(--muted); font-weight:600; }
-  tr.flag td { background:var(--flag); }
-  tr.working td { padding:0 8px 6px; border-bottom:2px solid var(--line); }
-  details summary { cursor:pointer; color:var(--accent); font-size:13px; }
-  details ol { margin:6px 0; padding-left:20px; font-size:13px; color:#333; }
-  small { color:var(--muted); }
-  .warn { color:var(--warn); font-weight:600; }
-  .allow, .thr { font-size:14px; } .thr { color:var(--muted); }
-  .btns button, #refresh { font:inherit; padding:7px 12px; margin:4px 6px 4px 0; border:1px solid var(--accent); background:#fff; color:var(--accent); border-radius:6px; cursor:pointer; }
-  .btns button:hover, #refresh:hover { background:var(--accent); color:#fff; }
-  select, input[type=text] { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
-  input[type=text] { width:min(560px, 100%); }
-  #answer .q { font-weight:600; } #answer .a { white-space:normal; } #answer .meta { color:var(--muted); font-size:12.5px; }
-  pre#policyText { white-space:pre-wrap; font:13px/1.45 ui-monospace, Consolas, monospace; background:var(--bg); padding:10px; border-radius:6px; }
-  footer { color:var(--muted); font-size:13px; }
-  .disclaimer { font-weight:600; color:var(--ink); }
-  @media (max-width:760px) { th:nth-child(3), td:nth-child(3), th:nth-child(4), td:nth-child(4) { display:none; } }
-</style>
+<meta name="description" content="A decision tool for a mortgage lender's Credit Committee: the maximum loan-to-value for each state, from 25 years of loan history and today's interest rates.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Crect width='34' height='34' rx='9' fill='%230d2b30'/%3E%3Cpath d='M7 17 17 8l10 9v10H7z' fill='%23f6b73c'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Figtree:wght@400..700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header>
-  <h1>Rate-Aware Regional LTV Limits</h1>
-  <p>For the Head of Credit Risk, preparing the Credit Committee's monthly decision.</p>
-  <div class="decision"><b>Decision:</b> what maximum loan-to-value (LTV) should each state allow on new purchase mortgages this month,
-    given 25 years of loan history and today's interest rates?</div>
-  <p class="disclaimer">AI can make mistakes; a person makes the final decision.</p>
+<header class="hero">
+  <div class="wrap">
+    <div class="nav">
+      <a class="brand" href="#top" id="top"><svg viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="#f6b73c"/><path d="M7 17 17 8l10 9v10H7z" fill="#0d2b30"/><path d="M11 22h12M11 18.500h12" stroke="#f6b73c" stroke-width="1.8"/></svg>Regional LTV Limits</a>
+      <nav aria-label="Page"><a href="#states">States</a><a href="#ask">Ask</a><a href="#evidence">Evidence</a><a href="#policy">Policy</a></nav>
+    </div>
+    <div class="hero-body">
+      <h1>How much should we lend, state by state?</h1>
+      <p class="lead">The maximum loan-to-value (LTV) each state should allow on new purchase mortgages this month, given 25 years of loan history and today's interest rates. Built for the Head of Credit Risk and the Credit Committee.</p>
+      <div class="cta"><button type="button" class="btn gold" data-ask="today">What should we do today?</button><a class="btn glass" href="#states">See all eight states</a></div>
+      <p class="human"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="6" r="3.4"/><path d="M3 18c.6-4 3.4-6 7-6s6.400 2 7 6"/></svg>AI can make mistakes; a person makes the final decision.</p>
+    </div>
+  </div>
 </header>
+
 <main>
-  <section>
-    <h2>Evidence used for this answer</h2>
-    <ul id="sources"><li>Loading…</li></ul>
-    <p><button id="refresh">Re-read Sheet and live yield</button> <small id="status"></small></p>
-  </section>
+  <div class="wrap"><div class="strip" id="strip">
+    <div class="stat"><div class="sk"></div><div class="sk"></div></div><div class="stat"><div class="sk"></div><div class="sk"></div></div>
+    <div class="stat"><div class="sk"></div><div class="sk"></div></div><div class="stat"><div class="sk"></div><div class="sk"></div></div>
+  </div></div>
 
-  <section>
-    <h2>Recommendation by state (computed by the page from the Decision Policy)</h2>
-    <div id="results">Loading…</div>
-  </section>
+  <section class="block" id="states"><div class="wrap">
+    <div class="head">
+      <div><h2 id="headline">Recommended limits by state</h2><p>Computed by this page from the Decision Policy. Open any state to see the rules and numbers behind it.</p></div>
+      <div class="tools">
+        <div class="seg" role="group" aria-label="View"><button type="button" id="vCards" aria-pressed="true">Cards</button><button type="button" id="vTable" aria-pressed="false">Table</button></div>
+        <button type="button" class="ghost" id="refresh">Refresh data</button>
+      </div>
+    </div>
+    <div id="results"><div class="cards">
+      <div class="card"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="card"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>
+      <div class="card"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="card"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>
+    </div></div>
+    <p id="status" role="status"></p>
+  </div></section>
 
-  <section>
-    <h2>Ask</h2>
-    <div class="btns">
-      <button data-ask="today">What should we do today?</button>
-      <button data-ask="why">Why is this state at that level?</button> <select id="stateSel" aria-label="State"></select>
+  <section class="ask" id="ask"><div class="wrap askgrid">
+    <div>
+      <h2>Ask the evidence</h2>
+      <p class="intro">Each question re-reads the Sheet and the live Treasury yield. The page does the maths; the AI only explains it.</p>
+      <div class="chips">
+        <button type="button" class="chip" data-ask="today">What should we do today?</button>
+        <div class="whyrow"><button type="button" class="chip" data-ask="why">Why is this state at that level?</button><select id="stateSel" aria-label="State"></select></div>
+        <button type="button" class="chip" data-ask="trend">Which state is riskiest, and is it rising?</button>
+        <button type="button" class="chip" data-ask="dti">How much do high LTV and high debt add up?</button>
+      </div>
+      <p class="note"><b>Try a what-if:</b> put a value in the Sheet's <code>rehearsal_yield_pct</code> or <code>rehearsal_allowance_pct</code> column, then ask again. Those answers are labelled REHEARSAL.</p>
     </div>
-    <div class="btns">
-      <button data-ask="trend">Big data: which state is riskiest, and is it rising?</button>
-      <button data-ask="dti">Big data: how much do high LTV and high DTI add up?</button>
+    <div class="panel">
+      <form class="askbar" id="askForm"><input type="text" id="freeQ" maxlength="600" aria-label="Your question" placeholder="Ask your own question"><button class="btn gold" type="submit">Ask</button></form>
+      <div id="answer" aria-live="polite"><p class="empty">Pick a question or type your own. Questions about individual borrowers, or areas smaller than a state, are out of scope, and the tool will say so.</p></div>
     </div>
-    <div class="btns">
-      <input type="text" id="freeQ" placeholder="Ask your own question (e.g. Should we approve the Smith loan in Miami?)">
-      <button data-ask="free">Ask</button>
-    </div>
-    <p><small>What-if: put a value in the Sheet's <code>rehearsal_yield_pct</code> (one row) or <code>rehearsal_allowance_pct</code> column,
-      then ask again. Answers that use them are labelled REHEARSAL.</small></p>
-    <div id="answer"></div>
-  </section>
+  </div></section>
 
-  <section>
-    <h2>Decision Policy applied</h2>
-    <pre id="policyText"></pre>
-  </section>
+  <section class="block" id="evidence"><div class="wrap">
+    <div class="head"><div><h2>Where every number comes from</h2><p>Three kinds of evidence, each with its source and date.</p></div></div>
+    <ul class="ev" id="sources"><li>Loading…</li></ul>
+    <p class="thr" id="thr"></p>
+  </div></section>
+
+  <section class="block" id="policy"><div class="wrap">
+    <div class="head"><div><h2>The Decision Policy</h2><p>The written rules this page applies to every state.</p></div></div>
+    <div class="rules" id="policyText"></div>
+  </div></section>
 </main>
-<footer>
-  <p>Sources: Freddie Mac Single-Family Loan-Level Dataset (sample files; aggregates only, no loan rows on this site).
-    U.S. Department of the Treasury, Daily Treasury Par Yield Curve Rates. Sheet values are fictional.
-    The AI model is called through a server-side Worker; no key is in this page.</p>
+
+<footer><div class="wrap">
   <p class="disclaimer">AI can make mistakes; a person makes the final decision.</p>
-</footer>
+  <p>Sources: Freddie Mac Single-Family Loan-Level Dataset (sample files; aggregates only, no loan rows on this site). U.S. Department of the Treasury, Daily Treasury Par Yield Curve Rates. Sheet values are fictional. The AI model is called through a server-side Worker; no key is in this page.</p>
+  <p>Banner photo: <a href="https://www.rawpixel.com/image/5925785/photo-image-public-domain-houses-homes" target="_blank" rel="noopener">rawpixel</a>, public domain (CC0). An NCI 9BDAIB student project; the lender is fictional.</p>
+</div></footer>
 <script src="app.js"></script>
 </body>
 </html>
