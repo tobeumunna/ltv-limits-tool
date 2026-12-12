@@ -286,17 +286,33 @@ function setView(v) {
   $("vTable").setAttribute("aria-pressed", String(t));
 }
 
-// The model's plain text -> safe HTML (escaped first; only bold and bullet lines become tags).
+// The model's plain text -> safe HTML (escaped first; only bold, bullet lines and simple tables become tags).
 function answerHTML(text) {
-  let out = "", list = false;
+  const bold = (t) => t.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  let out = "", open = "";
+  const block = (want) => {
+    if (want === open) return;
+    out += { ul: "</ul>", table: "</table></div>", "": "" }[open] + { ul: "<ul>", table: `<div class="atable"><table>`, "": "" }[want];
+    open = want;
+  };
   for (const raw of esc(text).split("\n")) {
-    const line = raw.trim().replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+    const line = raw.trim();
     if (!line) continue;
-    const li = /^[-•*]\s+/.test(line);
-    if (li !== list) { out += li ? "<ul>" : "</ul>"; list = li; }
-    out += li ? `<li>${line.replace(/^[-•*]\s+/, "")}</li>` : `<p>${line.replace(/^#+\s*/, "")}</p>`;
+    if (/^\|.*\|$/.test(line)) {
+      if (/^[|\s:-]+$/.test(line)) continue;   // the |---|---| row
+      const tag = open === "table" ? "td" : "th";
+      block("table");
+      out += `<tr>${line.slice(1, -1).split("|").map((c) => `<${tag}>${bold(c.trim())}</${tag}>`).join("")}</tr>`;
+    } else if (/^[-•*]\s+/.test(line)) {
+      block("ul");
+      out += `<li>${bold(line.replace(/^[-•*]\s+/, ""))}</li>`;
+    } else {
+      block("");
+      out += `<p>${bold(line.replace(/^#+\s*/, ""))}</p>`;
+    }
   }
-  return out + (list ? "</ul>" : "");
+  block("");
+  return out;
 }
 
 function renderPolicy() {

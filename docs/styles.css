@@ -148,6 +148,9 @@ td small { color:var(--muted); } td small.warn { color:var(--t85); }
 #answer .a p { margin:0 0 12px; }
 #answer .a ul { margin:0 0 14px; padding:0; list-style:none; }
 #answer .a li { padding:9px 0; border-bottom:1px solid var(--line); }
+.atable { overflow-x:auto; margin:0 0 14px; }
+.atable table { min-width:420px; font-size:15px; }
+.atable th, .atable td { padding:9px 10px 9px 0; }
 #answer .meta { font-size:13px; color:var(--muted); margin:14px 0 0; }
 .empty { color:var(--muted); max-width:54ch; }
 .sk { height:15px; border-radius:8px; margin:13px 0; background:linear-gradient(90deg,#e6eeec 25%,#f4f8f7 50%,#e6eeec 75%) 0 0/200% 100%; animation:sh 1.2s linear infinite; }
