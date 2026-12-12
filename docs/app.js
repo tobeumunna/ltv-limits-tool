@@ -185,7 +185,9 @@ function evaluate(sheet, y) {
   const demand = elig.reduce((a, r) => a + r.requested, 0);
   return {
     rows,
-    allowance: { pct: allowPct, rehearsal: rehearsalAllow !== undefined, total_planned_musd: totalPlanned,
+    allowance: { pct: allowPct, rehearsal: rehearsalAllow !== undefined,
+                 pct_source: rehearsalAllow !== undefined ? "REHEARSAL value from the Sheet's rehearsal_allowance_pct column" : "Decision Policy rule 5.1",
+                 total_planned_source: "sum of planned_volume_musd in the lender's Sheet", total_planned_musd: totalPlanned,
                  allowance_musd: allowance, demand_musd: demand, unallocated_musd: left,
                  order: elig.map((r) => r.state) },
     yield: y, yield_ok: yieldOk,
@@ -263,7 +265,8 @@ async function ask(question, extra = {}) {
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
-    $("answer").innerHTML = `<p class="q">Q: ${esc(question)}</p><div class="a">${esc(d.answer).replace(/\n/g, "<br>")}</div>
+    const html = esc(d.answer).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+    $("answer").innerHTML = `<p class="q">Q: ${esc(question)}</p><div class="a">${html}</div>
       <p class="meta">Answered by ${esc(d.model)} at ${new Date(d.answered_at).toLocaleString()} from the computed results above.</p>`;
   } catch (e) {
     $("answer").innerHTML = `<p class="warn">The AI explanation is unavailable (${esc(e.message || e)}). The table above is computed by the page and still applies.</p>`;
