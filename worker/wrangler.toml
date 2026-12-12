@@ -2,8 +2,9 @@ name = "ltv-limits-worker"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
-# Public settings (not secrets). The AI key is a SECRET named GROQ_API_KEY,
+# Public settings (not secrets). The AI key is a SECRET named OPENAI_API_KEY,
 # added in the Cloudflare dashboard: Settings > Variables and Secrets > Add > type "Secret".
 [vars]
-MODEL = "openai/gpt-oss-120b"
+AI_URL = "https://api.openai.com/v1/chat/completions"
+MODEL = "gpt-6-luna"
 ALLOWED_ORIGINS = "https://tobeumunna.github.io"

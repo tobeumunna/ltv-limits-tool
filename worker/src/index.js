@@ -6,13 +6,17 @@
 //                      which explains them in plain language ("code computes, the brain explains")
 //   GET  /health       shows whether the AI key is configured (never the key itself)
 //
-// The AI key is a Worker secret (GROQ_API_KEY), set in the Cloudflare dashboard.
+// The AI key is a Worker secret (OPENAI_API_KEY), set in the Cloudflare dashboard.
 // It is not in this file, the repository or the page.
+// AI_URL and MODEL are public settings in wrangler.toml, so the brain can be swapped without code changes
+// (any OpenAI-compatible Chat Completions endpoint works, e.g. Groq with GROQ_API_KEY).
 
 const TREASURY_URL = (ym) =>
   "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml" +
   `?data=daily_treasury_yield_curve&field_tdr_date_value_month=${ym}`;
-const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+const DEFAULT_AI_URL = "https://api.openai.com/v1/chat/completions";
+const DEFAULT_MODEL = "gpt-6-luna";
+const aiKey = (env) => env.OPENAI_API_KEY || env.GROQ_API_KEY || "";
 const MAX_QUESTION = 600;     // characters
 const MAX_CONTEXT = 14000;    // characters of computed results sent to the model
 
@@ -78,32 +82,26 @@ Rules:
 5. End with: "A person on the Credit Committee makes the final decision."`;
 
 async function explain(env, body) {
-  if (!env.GROQ_API_KEY) return { status: 503, data: { error: "AI key not configured on the server" } };
+  const key = aiKey(env);
+  if (!key) return { status: 503, data: { error: "AI key not configured on the server" } };
   const question = String(body.question || "").slice(0, MAX_QUESTION).trim();
   if (!question) return { status: 400, data: { error: "Missing question" } };
   const context = JSON.stringify(body.context ?? {}).slice(0, MAX_CONTEXT);
   const policy = String(body.policy || "").slice(0, 6000);
-  const model = env.MODEL || "openai/gpt-oss-120b";
-  const payload = {
-    model,
-    temperature: 0.2,
-    max_tokens: 700,
-    reasoning_effort: "low",
-    messages: [
-      { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: `DECISION POLICY:\n${policy}\n\nCOMPUTED RESULTS (JSON):\n${context}\n\nQUESTION: ${question}` },
-    ],
-  };
-  const call = (p) => fetch(GROQ_URL, {
+  const model = env.MODEL || DEFAULT_MODEL;
+  const messages = [
+    { role: "system", content: SYSTEM_PROMPT },
+    { role: "user", content: `DECISION POLICY:\n${policy}\n\nCOMPUTED RESULTS (JSON):\n${context}\n\nQUESTION: ${question}` },
+  ];
+  const call = (p) => fetch(env.AI_URL || DEFAULT_AI_URL, {
     method: "POST",
-    headers: { "Authorization": `Bearer ${env.GROQ_API_KEY}`, "Content-Type": "application/json" },
+    headers: { "Authorization": `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify(p),
   });
-  let r = await call(payload);
-  if (r.status === 400) {           // a model that does not accept reasoning_effort: retry without it
-    const { reasoning_effort, ...rest } = payload;
-    r = await call(rest);
-  }
+  // Reasoning models take max_completion_tokens and reasoning_effort; older ones take max_tokens.
+  // Try the modern form first; on a 400 (unsupported parameter), fall back to the plainest request.
+  let r = await call({ model, messages, max_completion_tokens: 1500, reasoning_effort: "low" });
+  if (r.status === 400) r = await call({ model, messages, max_tokens: 700 });
   if (!r.ok) {
     const detail = (await r.text()).slice(0, 300);
     return { status: 502, data: { error: `AI provider returned HTTP ${r.status}`, detail } };
@@ -127,7 +125,8 @@ export default {
     const { pathname } = new URL(request.url);
     try {
       if (pathname === "/health") {
-        return json({ ok: true, ai_configured: Boolean(env.GROQ_API_KEY), model: env.MODEL || "openai/gpt-oss-120b" }, 200, h);
+        return json({ ok: true, ai_configured: Boolean(aiKey(env)), model: env.MODEL || DEFAULT_MODEL,
+                      ai_provider: new URL(env.AI_URL || DEFAULT_AI_URL).hostname }, 200, h);
       }
       if (pathname === "/api/yield" && request.method === "GET") {
         return json(await latestYield(), 200, h);
