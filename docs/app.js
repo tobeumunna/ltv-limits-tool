@@ -55,11 +55,22 @@ function parseCSV(text) {
   return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? "").trim()])));
 }
 
+// A dropped connection or a busy server should not stop the committee: try three times, then report the error.
+async function getLive(url) {
+  for (let i = 1; ; i++) {
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      if (r.status < 500 || i === 3) return r;
+    } catch (e) { if (i === 3) throw e; }
+    await new Promise((ok) => setTimeout(ok, 700 * i));
+  }
+}
+
 async function loadSheet() {
   const live = Boolean(CONFIG.SHEET_CSV_URL);
   const url = live ? CONFIG.SHEET_CSV_URL + (CONFIG.SHEET_CSV_URL.includes("?") ? "&" : "?") + "t=" + Date.now()
                    : CONFIG.SHEET_FALLBACK + "?t=" + Date.now();
-  const r = await fetch(url, { cache: "no-store" });
+  const r = await getLive(url);
   if (!r.ok) throw new Error(`Sheet returned HTTP ${r.status}`);
   return { rows: parseCSV(await r.text()), live, url: live ? CONFIG.SHEET_CSV_URL : CONFIG.SHEET_FALLBACK,
            fetched_at: new Date().toISOString() };
@@ -67,7 +78,7 @@ async function loadSheet() {
 
 async function loadYield() {
   try {
-    const r = await fetch(CONFIG.WORKER + "/api/yield", { cache: "no-store" });
+    const r = await getLive(CONFIG.WORKER + "/api/yield");
     const d = await r.json();
     if (!r.ok || typeof d.value !== "number") throw new Error(d.error || `HTTP ${r.status}`);
     return d;
