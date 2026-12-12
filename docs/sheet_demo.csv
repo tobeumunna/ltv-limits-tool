@@ -1,0 +1,9 @@
+state,state_name,current_max_ltv,planned_volume_musd,requested_hiltv_musd,notes,rehearsal_yield_pct,rehearsal_allowance_pct,last_reviewed
+CA,California,95,420,40,,,,2026-12-01
+TX,Texas,95,310,45,branch expansion planned Q1,,,2026-12-01
+FL,Florida,90,280,30,,,,2026-12-01
+NY,New York,95,190,25,,,,2026-12-01
+IL,Illinois,95,150,20,,,,2026-12-01
+AZ,Arizona,95,120,18,,,,2026-12-01
+OH,Ohio,95,110,22,review,,,2026-12-01
+NV,Nevada,90,60,8,freeze,,,2026-12-01

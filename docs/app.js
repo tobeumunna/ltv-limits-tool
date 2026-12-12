@@ -1,0 +1,312 @@
+// Rate-Aware Regional LTV Limits: the tool page.
+// Code computes (this file applies the Decision Policy to every Sheet row); the brain explains
+// (the Worker sends the computed results to the AI model). No key is in this file.
+
+const CONFIG = {
+  WORKER: "https://ltv-limits-worker.umunna-tobe.workers.dev",
+  // Published-to-web CSV link of the Google Sheet. Until it is set, the page reads sheet_demo.csv
+  // (a temporary copy, clearly labelled on the page).
+  SHEET_CSV_URL: "",
+  SHEET_FALLBACK: "sheet_demo.csv",
+  SUMMARY: "summary.json",
+  DEFAULT_ALLOWANCE_PCT: 2.5,   // policy rule 5.1
+  TERM_MONTHS: 360,             // policy rule 3.2: 30-year fixed
+};
+
+const POLICY = `Decision Policy: Regional maximum LTV for new purchase mortgages
+1. Who decides: the Credit Committee (chair: Chief Risk Officer), monthly meeting, first Tuesday. The tool recommends; a person makes every final decision. A limit moves at most one tier (5 points) per meeting.
+2. Numbers: each state's 24-month serious-default rate for high-LTV (>90%) purchase loans, Freddie Mac sample vintages 1999-2024 (forbearance-only delinquency excluded). Thresholds = percentiles across states with >=300 high-LTV loans. Base tier: rate <= P50 -> 95% (Standard); P50 < rate <= P75 -> 90% (Watch); rate > P75 -> 85% (Restricted). Loosen: if the state's recent (2015+) rate <= P50 and its trend since 2010 is flat or falling, one tier looser (max 95%).
+3. Live source: today's estimated mortgage rate = today's 10-year Treasury yield + historical median spread. Stressed DTI = state's median high-LTV DTI x (payment at today's rate / payment at the state's median recent rate), 30-year fixed. If stressed DTI >= the DTI threshold (the first DTI band whose default rate is at least 2x the <=36 band), one tier tighter (min 85%). If the yield is unavailable or older than 3 business days: Hold, live data unavailable.
+4. Rehearsal and notes: rehearsal_yield_pct replaces the live yield for that row only (labelled REHEARSAL). rehearsal_allowance_pct replaces the allowance percentage for the run (labelled REHEARSAL). Note "freeze": hold the current limit whatever the rules say. Note "review": give the recommendation but flag it for committee discussion. Any other note is shown, not applied.
+5. Limited resource: loans above 90% LTV may not exceed 2.5% of total planned monthly purchase volume. Only states recommended at 95% may use it. Shared in order of lowest high-LTV default rate first, each up to its request; tie-break: larger planned volume, then alphabetical.
+6. Not covered: individual borrowers or loans -> Underwriting; areas smaller than a state -> not done (fair lending), ask Compliance; pricing, refinances, ARMs, mortgage insurance -> Pricing Committee / Product; anything the stored summary cannot answer -> the tool says so.`;
+
+const TIERS = [85, 90, 95];
+const TIER_NAME = { 95: "Standard", 90: "Watch", 85: "Restricted" };
+const looser = (t) => Math.min(95, t + 5);
+const tighter = (t) => Math.max(85, t - 5);
+const $ = (id) => document.getElementById(id);
+const fmt = (x, d = 2) => (x === null || x === undefined || Number.isNaN(x) ? "n/a" : Number(x).toFixed(d));
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+let SUMMARY = null;
+let LAST = null;   // last computed run, sent to the AI
+
+// ---------------------------------------------------------------- data loading
+function parseCSV(text) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') q = false;
+      else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); cell = "";
+      if (row.some((v) => v.trim() !== "")) rows.push(row);
+      row = [];
+    } else cell += c;
+  }
+  row.push(cell); if (row.some((v) => v.trim() !== "")) rows.push(row);
+  const head = rows.shift().map((h) => h.trim().toLowerCase());
+  return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? "").trim()])));
+}
+
+async function loadSheet() {
+  const live = Boolean(CONFIG.SHEET_CSV_URL);
+  const url = live ? CONFIG.SHEET_CSV_URL + (CONFIG.SHEET_CSV_URL.includes("?") ? "&" : "?") + "t=" + Date.now()
+                   : CONFIG.SHEET_FALLBACK + "?t=" + Date.now();
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error(`Sheet returned HTTP ${r.status}`);
+  return { rows: parseCSV(await r.text()), live, url: live ? CONFIG.SHEET_CSV_URL : CONFIG.SHEET_FALLBACK,
+           fetched_at: new Date().toISOString() };
+}
+
+async function loadYield() {
+  try {
+    const r = await fetch(CONFIG.WORKER + "/api/yield", { cache: "no-store" });
+    const d = await r.json();
+    if (!r.ok || typeof d.value !== "number") throw new Error(d.error || `HTTP ${r.status}`);
+    return d;
+  } catch (e) { return { error: String(e.message || e) }; }
+}
+
+// business days between a YYYY-MM-DD date and today
+function businessDaysSince(dateStr) {
+  const d = new Date(dateStr + "T00:00:00Z"), now = new Date(); let n = 0;
+  for (let t = new Date(d); t < now; t.setUTCDate(t.getUTCDate() + 1)) {
+    const wd = t.getUTCDay(); if (t > d && wd !== 0 && wd !== 6) n++;
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------- the policy, in code
+const pmt = (ratePct) => { const r = ratePct / 1200; return r / (1 - Math.pow(1 + r, -CONFIG.TERM_MONTHS)); };
+
+function flipYield(s, nat) {   // 10y yield at which stressed DTI equals the threshold (rule 3.3)
+  const target = (nat.dti_threshold / s.median_dti_hiltv_recent) * pmt(s.median_rate_hiltv_recent);
+  let lo = 0.01, hi = 25;
+  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; (pmt(m) < target ? (lo = m) : (hi = m)); }
+  return (lo + hi) / 2 - nat.spread_median_recent_pp;
+}
+
+function evaluate(sheet, y) {
+  const nat = SUMMARY.national, P = nat.tier_percentiles_hiltv_rate_pct;
+  const p50 = P["50"], p75 = P["75"];
+  const yieldOk = !y.error && businessDaysSince(y.date) <= 3;
+  const rehearsalAllow = sheet.rows.map((r) => parseFloat(r.rehearsal_allowance_pct)).find((v) => !Number.isNaN(v));
+  const allowPct = rehearsalAllow ?? CONFIG.DEFAULT_ALLOWANCE_PCT;
+
+  const rows = sheet.rows.map((row) => {
+    const st = (row.state || "").toUpperCase();
+    const s = SUMMARY.states[st];
+    const out = { state: st, state_name: row.state_name, notes: row.notes || "", steps: [], flags: [],
+                  current: Number(row.current_max_ltv), planned: Number(row.planned_volume_musd) || 0,
+                  requested: Number(row.requested_hiltv_musd) || 0 };
+    if (!s || !s.in_thresholds) {
+      out.recommended = null; out.action = "Out of scope";
+      out.steps.push(`${st} is not in the stored summary with enough high-LTV loans (policy 6.4).`);
+      return out;
+    }
+    // Rule 2: base tier from history
+    const rate = s.hiltv_default_rate_pct;
+    let tier = rate <= p50 ? 95 : rate <= p75 ? 90 : 85;
+    out.hist_rate = rate; out.hiltv_loans = s.hiltv_loans;
+    out.steps.push(`Rule 2.3: high-LTV 24-month default rate ${fmt(rate)}% (${s.hiltv_loans.toLocaleString()} loans, Freddie Mac 1999-2024) vs P50 ${fmt(p50)}% / P75 ${fmt(p75)}% → base tier ${tier}% (${TIER_NAME[tier]}).`);
+    out.base = tier;
+    // Rule 2.4: loosen path
+    const rec = s.hiltv_default_rate_recent_pct, trend = s.trend_pp_per_year;
+    if (rec !== null && rec <= p50 && trend !== null && trend <= 0) {
+      tier = looser(tier); out.steps.push(`Rule 2.4: recent (2015+) rate ${fmt(rec)}% ≤ P50 and trend ${fmt(trend, 3)} pp/yr ≤ 0 → loosen one tier to ${tier}%.`);
+    } else {
+      out.steps.push(`Rule 2.4: no loosening (recent 2015+ rate ${fmt(rec)}% vs P50 ${fmt(p50)}%; trend since 2010 ${trend > 0 ? "+" : ""}${fmt(trend, 3)} pp/yr).`);
+    }
+    // Rule 3: live rate stress (rehearsal_yield_pct overrides the live yield for this row)
+    const reh = parseFloat(row.rehearsal_yield_pct);
+    const useReh = !Number.isNaN(reh);
+    if (!useReh && !yieldOk) {
+      out.recommended = out.current; out.action = "Hold, live data unavailable";
+      out.steps.push(`Rule 3.4: live 10-year yield unavailable or older than 3 business days → Hold at ${out.current}%.`);
+      return out;
+    }
+    const y10 = useReh ? reh : y.value;
+    out.yield_used = y10; out.yield_label = useReh ? "REHEARSAL" : `Treasury, ${y.date}`;
+    if (useReh) out.flags.push("REHEARSAL yield");
+    const mRate = y10 + nat.spread_median_recent_pp;
+    const ratio = pmt(mRate) / pmt(s.median_rate_hiltv_recent);
+    const sdti = s.median_dti_hiltv_recent * ratio;
+    out.mortgage_rate = mRate; out.stressed_dti = sdti;
+    out.steps.push(`Rule 3.1: est. mortgage rate = 10y ${fmt(y10)}% (${out.yield_label}) + spread ${fmt(nat.spread_median_recent_pp, 3)} pp = ${fmt(mRate)}%.`);
+    out.steps.push(`Rule 3.2: stressed DTI = median DTI ${fmt(s.median_dti_hiltv_recent, 0)} × payment ratio ${fmt(ratio, 3)} (today ${fmt(mRate)}% vs state median ${fmt(s.median_rate_hiltv_recent, 3)}%) = ${fmt(sdti, 1)}.`);
+    out.flip_yield = flipYield(s, nat);
+    if (sdti >= nat.dti_threshold) {
+      const t2 = tighter(tier);
+      out.steps.push(`Rule 3.3: stressed DTI ${fmt(sdti, 1)} ≥ ${nat.dti_threshold} (first DTI band where defaults are 2× the ≤36 band) → one tier tighter: ${tier}% → ${t2}%${t2 === tier ? " (already at the 85% floor)" : ""}.`);
+      tier = t2;
+    } else {
+      out.steps.push(`Rule 3.3: stressed DTI ${fmt(sdti, 1)} < ${nat.dti_threshold} → no tightening.`);
+    }
+    out.steps.push(`Reversing condition: rule 3.3 tightens ${st} while the 10-year yield is ≥ ${fmt(out.flip_yield)}%.`);
+    out.rule_tier = tier;
+    // Rule 1.3: at most one tier per meeting
+    let rec2 = tier;
+    if (TIERS.includes(out.current)) {
+      if (tier > out.current + 5) rec2 = out.current + 5;
+      if (tier < out.current - 5) rec2 = out.current - 5;
+      if (rec2 !== tier) out.steps.push(`Rule 1.3: limit moves at most one tier per meeting → ${rec2}% (rules point to ${tier}%).`);
+    }
+    // Rule 4.3: notes
+    const note = out.notes.toLowerCase();
+    if (note === "freeze") {
+      out.steps.push(`Rule 4.3: note "freeze" → Hold at current ${out.current}% (rules would give ${rec2}%).`);
+      rec2 = out.current; out.flags.push("FREEZE");
+    } else if (note === "review") {
+      out.flags.push("REVIEW: flag for committee discussion");
+      out.steps.push(`Rule 4.3: note "review" → recommendation given, flagged for committee discussion.`);
+    } else if (note) {
+      out.steps.push(`Rule 4.3: note "${out.notes}" shown, not applied.`);
+    }
+    out.recommended = rec2;
+    out.action = rec2 === out.current ? `Hold at ${rec2}%` : rec2 > out.current ? `Raise to ${rec2}%` : `Lower to ${rec2}%`;
+    return out;
+  });
+
+  // Rule 5: share the high-LTV allowance among states recommended at 95%
+  const totalPlanned = rows.reduce((a, r) => a + r.planned, 0);
+  const allowance = totalPlanned * allowPct / 100;
+  const elig = rows.filter((r) => r.recommended === 95)
+    .sort((a, b) => a.hist_rate - b.hist_rate || b.planned - a.planned || a.state.localeCompare(b.state));
+  let left = allowance;
+  for (const r of rows) r.granted = 0;
+  for (const r of elig) { r.granted = Math.min(r.requested, left); left -= r.granted; }
+  const demand = elig.reduce((a, r) => a + r.requested, 0);
+  return {
+    rows,
+    allowance: { pct: allowPct, rehearsal: rehearsalAllow !== undefined, total_planned_musd: totalPlanned,
+                 allowance_musd: allowance, demand_musd: demand, unallocated_musd: left,
+                 order: elig.map((r) => r.state) },
+    yield: y, yield_ok: yieldOk,
+    thresholds: { p50, p75, dti_threshold: nat.dti_threshold, spread: nat.spread_median_recent_pp },
+  };
+}
+
+// ---------------------------------------------------------------- rendering
+function renderSources(sheet, y) {
+  const m = SUMMARY.meta;
+  $("sources").innerHTML = `
+    <li><b>Sheet</b>: ${sheet.live ? `Google Sheet (published CSV), read ${new Date(sheet.fetched_at).toLocaleString()}`
+      : `<span class="warn">TEMPORARY demo copy (sheet_demo.csv), not yet the live Google Sheet</span>, read ${new Date(sheet.fetched_at).toLocaleString()}`}. Values are fictional.</li>
+    <li><b>Live</b>: ${y.error ? `<span class="warn">10-year Treasury yield unavailable (${esc(y.error)})</span>`
+      : `10-year Treasury par yield <b>${fmt(y.value)}%</b> for ${y.date}, read ${new Date(y.fetched_at).toLocaleString()} (<a href="${esc(y.source_url)}" target="_blank" rel="noopener">U.S. Treasury</a>)`}.</li>
+    <li><b>Big data</b>: stored summary of Freddie Mac Single-Family Loan-Level Dataset sample files, ${m.population_loans.toLocaleString()} purchase loans, vintages ${m.vintages}, performance to ${m.performance_cutoff}, generated ${m.generated.slice(0, 10)}.</li>`;
+}
+
+function renderTable(res) {
+  const body = res.rows.map((r) => `
+    <tr class="${r.flags.length ? "flag" : ""}">
+      <td><b>${r.state}</b> ${esc(r.state_name)}</td>
+      <td>${r.current}%</td>
+      <td>${fmt(r.hist_rate)}%</td>
+      <td>${r.base ?? "n/a"}%</td>
+      <td>${fmt(r.stressed_dti, 1)}<br><small>${esc(r.yield_label || "")}</small></td>
+      <td><b>${r.recommended ?? "n/a"}%</b><br><small>${esc(r.action)}</small></td>
+      <td>${r.recommended === 95 ? `$${fmt(r.granted, 1)}M of $${fmt(r.requested, 0)}M` : "not eligible"}</td>
+      <td>${esc(r.notes)}${r.flags.length ? `<br><small class="warn">${r.flags.map(esc).join("; ")}</small>` : ""}</td>
+    </tr>
+    <tr class="working"><td colspan="8"><details><summary>Working for ${r.state}</summary><ol>${r.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol></details></td></tr>`).join("");
+  const a = res.allowance;
+  $("results").innerHTML = `
+    <table><thead><tr><th>State</th><th>Current max LTV</th><th>High-LTV default rate (history)</th><th>Base tier</th>
+    <th>Stressed DTI today</th><th>Recommended</th><th>High-LTV allowance</th><th>Notes</th></tr></thead><tbody>${body}</tbody></table>
+    <p class="allow"><b>Limited resource (rule 5):</b> allowance ${fmt(a.pct, 1)}%${a.rehearsal ? " <span class='warn'>(REHEARSAL value)</span>" : ""}
+      of total planned volume $${fmt(a.total_planned_musd, 0)}M = <b>$${fmt(a.allowance_musd, 1)}M</b>.
+      Requests from states at 95%: $${fmt(a.demand_musd, 0)}M${a.demand_musd > a.allowance_musd ? " (demand exceeds the allowance)" : ""}.
+      Order: ${a.order.length ? a.order.join(" → ") : "no state at 95%"} (lowest default rate first; tie-break larger volume, then A-Z).
+      Unallocated: $${fmt(a.unallocated_musd, 1)}M.</p>
+    <p class="thr">Thresholds from the big data: P50 ${fmt(res.thresholds.p50)}%, P75 ${fmt(res.thresholds.p75)}%,
+      DTI threshold ${res.thresholds.dti_threshold}, mortgage-to-Treasury spread ${fmt(res.thresholds.spread, 3)} pp.</p>`;
+}
+
+// compact context for the AI: computed results only, no raw rows
+function aiContext(res, extra) {
+  return {
+    computed_at: new Date().toISOString(),
+    live_yield: res.yield.error ? { unavailable: res.yield.error } : { value_pct: res.yield.value, date: res.yield.date, source: "U.S. Treasury" },
+    thresholds: { ...res.thresholds, source: "Freddie Mac SFLLD stored summary" },
+    allowance: res.allowance,
+    states: res.rows.map((r) => ({ state: r.state, current: r.current, recommended: r.recommended, action: r.action,
+      flags: r.flags, notes: r.notes, hist_rate_pct: r.hist_rate, base_tier: r.base, stressed_dti: r.stressed_dti && +r.stressed_dti.toFixed(1),
+      yield_used: r.yield_used, yield_label: r.yield_label, reversing_10y_yield: r.flip_yield && +r.flip_yield.toFixed(2),
+      granted_musd: r.granted, working: r.steps })),
+    ...extra,
+  };
+}
+
+function insightContext(kind) {
+  const I = SUMMARY.insights, S = SUMMARY.states, sheet = ["CA", "FL", "NV", "AZ", "TX", "OH", "NY", "IL"];
+  if (kind === "trend") return { big_data_question: "high-LTV default trend since 2010 by state (pp per year, from yearly vintage rates)",
+    trends: Object.fromEntries(sheet.map((s) => [s, { trend_pp_per_year: S[s]?.trend_pp_per_year, hiltv_rate_pct: S[s]?.hiltv_default_rate_pct,
+      recent_2015plus_pct: S[s]?.hiltv_default_rate_recent_pct, series_2010plus: S[s]?.hiltv_series_2010plus }])) };
+  if (kind === "dti") return { big_data_question: "default rate by DTI band and the high-LTV x high-DTI combination", I3: I.I3 };
+  return { insights: I };
+}
+
+async function ask(question, extra = {}) {
+  $("answer").innerHTML = "<p>Thinking…</p>";
+  try {
+    const r = await fetch(CONFIG.WORKER + "/api/explain", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, policy: POLICY, context: aiContext(LAST, extra) }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    $("answer").innerHTML = `<p class="q">Q: ${esc(question)}</p><div class="a">${esc(d.answer).replace(/\n/g, "<br>")}</div>
+      <p class="meta">Answered by ${esc(d.model)} at ${new Date(d.answered_at).toLocaleString()} from the computed results above.</p>`;
+  } catch (e) {
+    $("answer").innerHTML = `<p class="warn">The AI explanation is unavailable (${esc(e.message || e)}). The table above is computed by the page and still applies.</p>`;
+  }
+}
+
+// Every question re-reads the Sheet and the live yield (nothing is cached between questions).
+async function run() {
+  $("status").textContent = "Reading the Sheet and the live Treasury yield…";
+  try {
+    const [sheet, y] = await Promise.all([loadSheet(), loadYield()]);
+    renderSources(sheet, y);
+    LAST = evaluate(sheet, y);
+    renderTable(LAST);
+    $("status").textContent = `Computed ${new Date().toLocaleString()}.`;
+    return LAST;
+  } catch (e) {
+    $("status").innerHTML = `<span class="warn">Could not load data: ${esc(e.message || e)}</span>`;
+    throw e;
+  }
+}
+
+async function onAsk(kind) {
+  await run();
+  const st = $("stateSel").value;
+  const qs = {
+    today: ["What should we do today? Give each state's recommended maximum LTV with the reason, and how the high-LTV allowance is shared.", {}],
+    why: [`Why is ${st} at its recommended level?`, {}],
+    trend: ["Which of our states has the highest high-LTV default rate, and is it rising?", insightContext("trend")],
+    dti: ["How much riskier are high-LTV loans when the borrower's DTI is also high?", insightContext("dti")],
+    free: [$("freeQ").value.trim() || "What can this tool answer?", insightContext("all")],
+  };
+  const [q, extra] = qs[kind];
+  await ask(q, extra);
+}
+
+async function init() {
+  SUMMARY = await (await fetch(CONFIG.SUMMARY, { cache: "no-store" })).json();
+  const sel = $("stateSel");
+  ["CA", "TX", "FL", "NY", "IL", "AZ", "OH", "NV"].forEach((s) => sel.add(new Option(s, s)));
+  document.querySelectorAll("[data-ask]").forEach((b) => b.addEventListener("click", () => onAsk(b.dataset.ask)));
+  $("refresh").addEventListener("click", run);
+  $("policyText").textContent = POLICY;
+  await run();
+}
+init();
