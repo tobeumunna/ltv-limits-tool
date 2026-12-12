@@ -142,6 +142,7 @@ function evaluate(sheet, y) {
     out.steps.push(`Rule 3.1: est. mortgage rate = 10y ${fmt(y10)}% (${out.yield_label}) + spread ${fmt(nat.spread_median_recent_pp, 3)} pp = ${fmt(mRate)}%.`);
     out.steps.push(`Rule 3.2: stressed DTI = median DTI ${fmt(s.median_dti_hiltv_recent, 0)} × payment ratio ${fmt(ratio, 3)} (today ${fmt(mRate)}% vs state median ${fmt(s.median_rate_hiltv_recent, 3)}%) = ${fmt(sdti, 1)}.`);
     out.flip_yield = flipYield(s, nat);
+    out.yield_matters = tighter(tier) !== tier;   // at the 85% floor the live rate cannot change the tier
     if (sdti >= nat.dti_threshold) {
       const t2 = tighter(tier);
       out.steps.push(`Rule 3.3: stressed DTI ${fmt(sdti, 1)} ≥ ${nat.dti_threshold} (first DTI band where defaults are 2× the ≤36 band) → one tier tighter: ${tier}% → ${t2}%${t2 === tier ? " (already at the 85% floor)" : ""}.`);
@@ -149,7 +150,9 @@ function evaluate(sheet, y) {
     } else {
       out.steps.push(`Rule 3.3: stressed DTI ${fmt(sdti, 1)} < ${nat.dti_threshold} → no tightening.`);
     }
-    out.steps.push(`Reversing condition: rule 3.3 tightens ${st} while the 10-year yield is ≥ ${fmt(out.flip_yield)}%.`);
+    out.steps.push(out.yield_matters
+      ? `Reversing condition: rule 3.3 tightens ${st} only while the 10-year yield is ≥ ${fmt(out.flip_yield)}%.`
+      : `Reversing condition: ${st} is at 85% on its default history alone, so a lower yield would not change it; only a lower default rate in a data refresh would.`);
     out.rule_tier = tier;
     // Rule 1.3: at most one tier per meeting
     let rec2 = tier;
@@ -241,7 +244,7 @@ function aiContext(res, extra) {
     allowance: res.allowance,
     states: res.rows.map((r) => ({ state: r.state, current: r.current, recommended: r.recommended, action: r.action,
       flags: r.flags, notes: r.notes, hist_rate_pct: r.hist_rate, base_tier: r.base, stressed_dti: r.stressed_dti && +r.stressed_dti.toFixed(1),
-      yield_used: r.yield_used, yield_label: r.yield_label, reversing_10y_yield: r.flip_yield && +r.flip_yield.toFixed(2),
+      yield_used: r.yield_used, yield_label: r.yield_label, reversing_10y_yield: r.yield_matters === false ? "none: 85% rests on default history, not on the live yield" : r.flip_yield && +r.flip_yield.toFixed(2),
       granted_musd: r.granted, working: r.steps })),
     ...extra,
   };

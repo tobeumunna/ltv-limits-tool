@@ -3,7 +3,7 @@
 A decision-support tool for a mortgage lender's Credit Committee: what maximum loan-to-value (LTV) should each state allow on new purchase mortgages today?
 
 It combines three kinds of evidence:
-- **Big data:** a stored summary computed once from Freddie Mac's Single-Family Loan-Level Dataset (sample files, 1999-2026; 535,106 purchase loans after preparation). No loan rows are in this repository.
+- **Big data:** a stored summary computed once from Freddie Mac's Single-Family Loan-Level Dataset (sample files, 1999-2026; 535,058 purchase loans after preparation). No loan rows are in this repository.
 - **Live data:** today's 10-year Treasury yield from the U.S. Department of the Treasury, read at each question.
 - **The lender's Sheet:** one row per state, with planned volumes, current limits, notes and rehearsal columns (values are fictional).
 
