@@ -7,7 +7,7 @@ It combines three kinds of evidence:
 - **Live data:** today's 10-year Treasury yield from the U.S. Department of the Treasury, read at each question.
 - **The lender's Sheet:** one row per state, with planned volumes, current limits, notes and rehearsal columns (values are fictional).
 
-The page applies a written Decision Policy in code. An AI model (Claude Haiku 5.5, called from a Cloudflare Worker where the key is kept as a secret) explains the result. AI can make mistakes; a person makes the final decision.
+The page applies a written Decision Policy in code. An AI model (OpenAI gpt-6-luna, called from a Cloudflare Worker where the key is kept as a secret) explains the result. AI can make mistakes; a person makes the final decision.
 
 Part of the NCI 9BDAIB Final Project (DataStory Case Study).
 

@@ -4,9 +4,9 @@
 
 const CONFIG = {
   WORKER: "https://ltv-limits-worker.umunna-tobe.workers.dev",
-  // Published-to-web CSV link of the Google Sheet. Until it is set, the page reads sheet_demo.csv
+  // CSV export link of the live Google Sheet (link sharing must stay Viewer, not Editor). If blank, the page reads sheet_demo.csv
   // (a temporary copy, clearly labelled on the page).
-  SHEET_CSV_URL: "",
+  SHEET_CSV_URL: "https://docs.google.com/spreadsheets/d/1i_4f2CiXhqIgOh9Ow6mEkDOqa2_y2vevxhNkygPYU7s/export?format=csv&gid=576684385",
   SHEET_FALLBACK: "sheet_demo.csv",
   SUMMARY: "summary.json",
   DEFAULT_ALLOWANCE_PCT: 2.5,   // policy rule 5.1
@@ -199,7 +199,7 @@ function evaluate(sheet, y) {
 function renderSources(sheet, y) {
   const m = SUMMARY.meta;
   $("sources").innerHTML = `
-    <li><b>Sheet</b>: ${sheet.live ? `Google Sheet (published CSV), read ${new Date(sheet.fetched_at).toLocaleString()}`
+    <li><b>Sheet</b>: ${sheet.live ? `Google Sheet "LTV limits - states" (live CSV), read ${new Date(sheet.fetched_at).toLocaleString()}`
       : `<span class="warn">TEMPORARY demo copy (sheet_demo.csv), not yet the live Google Sheet</span>, read ${new Date(sheet.fetched_at).toLocaleString()}`}. Values are fictional.</li>
     <li><b>Live</b>: ${y.error ? `<span class="warn">10-year Treasury yield unavailable (${esc(y.error)})</span>`
       : `10-year Treasury par yield <b>${fmt(y.value)}%</b> for ${y.date}, read ${new Date(y.fetched_at).toLocaleString()} (<a href="${esc(y.source_url)}" target="_blank" rel="noopener">U.S. Treasury</a>)`}.</li>
