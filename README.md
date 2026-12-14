@@ -11,7 +11,7 @@ It combines three kinds of evidence:
 
 The page applies a written Decision Policy in code. An AI model (OpenAI gpt-6-luna, called from a Cloudflare Worker where the key is kept as a secret) explains the result. AI can make mistakes; a person makes the final decision.
 
-Part of the NCI 9BDAIB Final Project (DataStory Case Study).
+Part of the NCI BDAIB Final Project (DataStory Case Study).
 
 ## Layout
 - `docs/` - the GitHub Pages site (the tool)
